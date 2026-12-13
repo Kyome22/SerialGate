@@ -8,6 +8,7 @@ public enum SGError: LocalizedError, Sendable {
     case failedToEncodeText(String)
     case failedToEncodeData(String)
     case failedToWriteData(String)
+    case failedToSetModemControlLines(String)
 
     public var errorDescription: String? {
         switch self {
@@ -25,6 +26,8 @@ public enum SGError: LocalizedError, Sendable {
             "Failed to encode received string to data (port \(portName))."
         case let .failedToWriteData(portName):
             "Failed to write data (port \(portName))."
+        case let .failedToSetModemControlLines(portName):
+            "Failed to set RTS/DTR (port \(portName))."
         }
     }
 }
