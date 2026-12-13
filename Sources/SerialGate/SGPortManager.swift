@@ -30,7 +30,9 @@ public final class SGPortManager: Sendable {
 
     // MARK: Notifications
     private func registerNotifications() {
-        let task = Task {
+        // Capture self weakly in the outer task too. Capturing it strongly here made the inner
+        // [weak self] captures ineffective, and Swift 6 warns about the mismatch.
+        let task = Task { [weak self, detector] in
             await withTaskGroup(of: Void.self) { group in
                 // MARK: USB Detector
                 group.addTask { [weak self, detector] in
