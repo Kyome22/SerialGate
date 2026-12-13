@@ -10,6 +10,8 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     private let protectedBaudRate = OSAllocatedUnfairLock<Int32>(initialState: B9600)
     private let protectedParity = OSAllocatedUnfairLock<SGParity>(initialState: .none)
     private let protectedStopBits = OSAllocatedUnfairLock<UInt32>(initialState: 1)
+    // The port's settings before open() changed them; restored by close().
+    private let protectedOriginalOptions = OSAllocatedUnfairLock<termios?>(uncheckedState: nil)
     private let portStateSubject = PassthroughSubject<SGPortState, Never>()
     private let dataSubject = PassthroughSubject<Result<Data, SGError>, Never>()
     private let textSubject = PassthroughSubject<Result<String, SGError>, Never>()
@@ -73,6 +75,12 @@ public final class SGPort: Hashable, Identifiable, Sendable {
             throw SGError.failedToOpenPort(name)
         }
 
+        // Remember the original settings so close() can put them back.
+        var originalOptions = termios()
+        if tcgetattr(fd, &originalOptions) != -1 {
+            protectedOriginalOptions.withLockUnchecked { $0 = originalOptions }
+        }
+
         // ★★★ Start Communication ★★★ //
         protectedFileDescriptor.withLock { [fd] in $0 = fd }
         try setOptions()
@@ -91,6 +99,9 @@ public final class SGPort: Hashable, Identifiable, Sendable {
         portStateSubject.send(.open)
     }
 
+    /// Closes the port. The port is always closed when this returns, even if it throws:
+    /// `failedToClosePort` means pending output couldn't be drained or the original
+    /// settings couldn't be restored.
     public func close() throws {
         let name = protectedName.withLock(\.self)
         guard protectedPortState.withLock({ [.open, .sleeping].contains($0) }) else {
@@ -101,15 +112,28 @@ public final class SGPort: Hashable, Identifiable, Sendable {
             $0 = nil
         }
         let fileDescriptor = protectedFileDescriptor.withLock(\.self)
-        var options = termios()
-        guard tcdrain(fileDescriptor) != -1,
-              tcsetattr(fileDescriptor, TCSADRAIN, &options) != -1 else {
-            throw SGError.failedToClosePort(name)
+        // Wait for pending output, then put back the settings the port had before open().
+        // Previously an all-zero termios was written here, which sets the speed to 0 and fails
+        // on some drivers; when either step failed, close() threw with the descriptor still open
+        // and the read timer gone, so the port could neither read nor be opened again.
+        // HUPCL is kept so the modem control lines still drop when the descriptor is closed.
+        var succeeded = tcdrain(fileDescriptor) != -1
+        if var options = protectedOriginalOptions.withLockUnchecked({ $0 }) {
+            options.c_cflag |= UInt(HUPCL)
+            if tcsetattr(fileDescriptor, TCSANOW, &options) == -1 {
+                succeeded = false
+            }
         }
-        Darwin.close(fileDescriptor)
+        if Darwin.close(fileDescriptor) == -1 {
+            succeeded = false
+        }
+        protectedOriginalOptions.withLockUnchecked { $0 = nil }
         protectedFileDescriptor.withLock { $0 = -1 }
         protectedPortState.withLock { $0 = .closed }
         portStateSubject.send(.closed)
+        guard succeeded else {
+            throw SGError.failedToClosePort(name)
+        }
     }
 
     public func send(data: Data) throws {
