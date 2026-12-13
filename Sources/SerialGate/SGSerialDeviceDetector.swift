@@ -21,7 +21,9 @@ final class SGSerialDeviceDetector: Sendable {
     }
 
     func start() {
-        let runLoop = CFRunLoopGetCurrent()
+        // Use the main run loop: it always runs. The current thread's run loop may never run
+        // (a background thread or a Swift concurrency task), and then no notifications arrive.
+        let runLoop = CFRunLoopGetMain()
         protectedRunLoop.withLockUnchecked { $0 = runLoop }
         let notificationPort = IONotificationPortCreate(kIOMainPortDefault)
         protectedNotificationPort.withLockUnchecked { $0 = notificationPort }
@@ -72,8 +74,8 @@ final class SGSerialDeviceDetector: Sendable {
     }
 
     func stop() {
+        // Don't stop the run loop: the detector doesn't own it (it's the app's main run loop).
         guard let runLoop = protectedRunLoop.withLockUnchecked(\.self) else { return }
-        CFRunLoopStop(runLoop)
 
         guard let runLoopSource = protectedRunLoopSource.withLockUnchecked(\.self) else { return }
         CFRunLoopRemoveSource(runLoop, runLoopSource, .defaultMode)
