@@ -13,22 +13,13 @@ let package = Package(
     ],
     products: [
         .library(
-            name: "Logput",
-            targets: ["Logput"]
-        ),
-        .library(
             name: "SerialGate",
             targets: ["SerialGate"]
         ),
     ],
     targets: [
         .target(
-            name: "Logput",
-            swiftSettings: swiftSettings
-        ),
-        .target(
             name: "SerialGate",
-            dependencies: ["Logput"],
             swiftSettings: swiftSettings
         )
     ]

@@ -2,7 +2,6 @@ import AppKit
 import Combine
 import IOKit
 import IOKit.serial
-import Logput
 import os
 
 public final class SGPortManager: Sendable {
@@ -66,13 +65,13 @@ public final class SGPortManager: Sendable {
 
     // MARK: Serial Ports
     private func setAvailablePorts() {
-        let device = findDevice()
+        guard let device = findDevice() else { return }
         let portList = getPortList(device)
         availablePortsSubject.value.append(contentsOf: portList.map(SGPort.init))
     }
 
     private func updatePorts() {
-        let device = findDevice()
+        guard let device = findDevice() else { return }
         let portList = getPortList(device)
         var ports = availablePortsSubject.value
         let removedPorts = ports.filter { !portList.contains($0.name) } // [0]
@@ -101,7 +100,7 @@ public final class SGPortManager: Sendable {
         detector.stop()
     }
 
-    private func findDevice() -> io_iterator_t {
+    private func findDevice() -> io_iterator_t? {
         var portIterator: io_iterator_t = .zero
         let matchingDict: CFMutableDictionary = IOServiceMatching(kIOSerialBSDServiceValue)
         let typeKey_cf: CFString = kIOSerialBSDTypeKey as NSString
@@ -110,10 +109,7 @@ public final class SGPortManager: Sendable {
         let allTypes = Unmanaged.passRetained(allTypes_cf).autorelease().toOpaque()
         CFDictionarySetValue(matchingDict, typeKey, allTypes)
         let result = IOServiceGetMatchingServices(kIOMainPortDefault, matchingDict, &portIterator)
-        guard result == KERN_SUCCESS else {
-            logput("Error: IOServiceGetMatchingServices")
-            return .zero
-        }
+        guard result == KERN_SUCCESS else { return nil }
         return portIterator
     }
 

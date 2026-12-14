@@ -7,7 +7,6 @@
  */
 
 import Combine
-import Logput
 import SwiftUI
 import SerialGate
 
@@ -52,7 +51,7 @@ final class ContentViewModel: ObservableObject {
             case let .success(text):
                 receivedText += text
             case let .failure(error):
-                logput(error.localizedDescription)
+                print(error.localizedDescription)
             }
         }
     }
@@ -65,7 +64,7 @@ final class ContentViewModel: ObservableObject {
             portIsOpening = true
             receivedText = ""
         } catch {
-            logput(error.localizedDescription)
+            print(error.localizedDescription)
         }
     }
 
@@ -75,7 +74,7 @@ final class ContentViewModel: ObservableObject {
             try port.close()
             portIsOpening = false
         } catch {
-            logput(error.localizedDescription)
+            print(error.localizedDescription)
         }
     }
 
@@ -84,7 +83,7 @@ final class ContentViewModel: ObservableObject {
         do {
             try port.send(text: inputText)
         } catch {
-            logput(error.localizedDescription)
+            print(error.localizedDescription)
         }
     }
 }
