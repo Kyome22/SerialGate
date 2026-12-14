@@ -342,16 +342,11 @@ public final class SGPort: Hashable, Identifiable, Sendable {
 
     // MARK: Internal Function
     func removed() {
-        protectedReadTimer.withLockUnchecked {
-            $0?.cancel()
-            $0 = nil
-        }
+        stopReading(waitForReader: true)
         // The device is gone, so draining or resetting the port usually fails. Close the
         // descriptor regardless so it isn't leaked, and forget it so later calls such as
         // set(baudRate:) or set(rts:) can't act on a closed (or reused) descriptor.
         // Skip all of this if the port was never opened (descriptor still 0 or -1).
-        stopReading(waitForReader: true)
-
         let fileDescriptor = protectedFileDescriptor.withLock(\.self)
         if fileDescriptor > 0 {
             var options = termios()
