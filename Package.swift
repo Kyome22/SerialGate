@@ -30,6 +30,11 @@ let package = Package(
             name: "SerialGate",
             dependencies: ["Logput"],
             swiftSettings: swiftSettings
-        )
+        ),
+        .testTarget(
+            name: "SerialGateTests",
+            dependencies: ["SerialGate"],
+            swiftSettings: swiftSettings
+        ),
     ]
 )

@@ -24,6 +24,15 @@ Serial Communication Demo App for Arduino is in this Project.
 
 Sample Arduino code is [here](Arduino/TestForSerialGate.ino).
 
+## Development
+
+- **Library and tests:** open `Package.swift` in Xcode (File ▸ Open…, or `xed .` in the
+  repository folder). Choose the `SerialGate-Package` scheme, then build (⌘B) or run the
+  tests (⌘U). From the command line: `swift build` and `swift test`.
+- **Demo app:** open `Demo/SerialGateDemo.xcodeproj`. It uses the package from this
+  repository, so changes to the library are picked up when you build the demo.
+- The tests need no hardware: they run the port over a pseudo-terminal.
+
 ## Usage
 
 - Get serial ports 
