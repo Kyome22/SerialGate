@@ -12,21 +12,21 @@ Serial Communication Library for macOS written in Swift.
 
 1. DependencyList is available through [Swift Package Manager](https://github.com/apple/swift-package-manager).
 2. Put a check mark for "USB" in Capabilities of Targets (SandBox)
-   <img src="Screenshots/sandbox.png" alt="sandbox" width="540px" />
+   <img width="540" alt="sandbox" src="https://github.com/user-attachments/assets/4243e56c-8485-4025-8be8-f465c94b7c3e" />
 3. Edit the entitlements and add `com.apple.security.device.serial`
-   <img src="Screenshots/entitlements.png" alt="entitlements" width="470px" />
+   <img width="470" alt="entitlements" src="https://github.com/user-attachments/assets/69a6000c-095d-48ce-8849-4c2ddec66343" />
 
 ## Demo
 
 Serial Communication Demo App for Arduino is in this Project.
 
-<img src="Screenshots/demo.png" alt="demo" width="432px" />
+<img width="432" alt="demo" src="https://github.com/user-attachments/assets/9d56d8fe-be76-464e-abb9-7da3774ba3ca" />
 
 Sample Arduino code is [here](Arduino/TestForSerialGate.ino).
 
 ## Usage
 
-- Get serial ports 
+- Get serial ports
 
 ```swift
 import SerialGate
