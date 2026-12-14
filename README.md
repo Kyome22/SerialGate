@@ -16,11 +16,11 @@ Serial Communication Library for macOS written in Swift.
 3. Edit the entitlements and add `com.apple.security.device.serial`
    <img width="470" alt="entitlements" src="https://github.com/user-attachments/assets/69a6000c-095d-48ce-8849-4c2ddec66343" />
 
-## Demo
+## Example
 
-Serial Communication Demo App for Arduino is in this Project.
+Serial Communication Example App for Arduino is in this Project.
 
-<img width="432" alt="demo" src="https://github.com/user-attachments/assets/9d56d8fe-be76-464e-abb9-7da3774ba3ca" />
+<img width="432" alt="example" src="https://github.com/user-attachments/assets/c8a18d73-c599-4b9e-9837-bacfc72b3cb4" />
 
 Sample Arduino code is [here](Arduino/TestForSerialGate.ino).
 
