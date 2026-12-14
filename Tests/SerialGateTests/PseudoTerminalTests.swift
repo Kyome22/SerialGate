@@ -149,9 +149,8 @@ struct PseudoTerminalTests {
         try port.open()
         defer { try? port.close() }
         pty.write("IF;")
+        // cfmakeraw() in setOptions() turns ECHO off, so nothing received is sent back out.
         let echoed = await pty.read(count: 1, timeout: .milliseconds(300))
-        withKnownIssue("setOptions() clears ECHO in c_cflag; it is a c_lflag flag") {
-            #expect(echoed.isEmpty)
-        }
+        #expect(echoed.isEmpty)
     }
 }
