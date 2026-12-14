@@ -4,7 +4,7 @@ Serial Communication Library for macOS written in Swift.
 
 ## Requirements
 
-- Development with Xcode 16.0+
+- Development with Xcode 27.0+
 - Written in Swift 6.0
 - Compatible with macOS 13.0+
 
