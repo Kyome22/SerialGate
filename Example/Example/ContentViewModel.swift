@@ -14,8 +14,6 @@ import SerialGate
 @MainActor
 final class ContentViewModel: ObservableObject {
     private let portManager = SGPortManager.shared
-    private var availablePortsTask: Task<Void, Never>?
-    private var currentPortTask: Task<Void, Never>?
 
     @Published var portList = [SGPort]()
     @Published var port: SGPort?
@@ -26,57 +24,36 @@ final class ContentViewModel: ObservableObject {
 
     init() {}
 
-    func onAppear() {
-        availablePortsTask = Task {
-            for await portList in portManager.availablePortsStream {
-                update(portList: portList)
-            }
-        }
-    }
-
     func onDisappear() {
         closePort()
-        availablePortsTask?.cancel()
-        currentPortTask?.cancel()
     }
 
-    private func update(portList: [SGPort]) {
-        self.portList = portList
-        if let port, !portList.contains(port) {
-            select(port: nil)
+    func observeAvailablePorts() async {
+        for await portList in portManager.availablePortsStream {
+            self.portList = portList
+            if let port, !portList.contains(port) {
+                self.port = nil
+                portIsOpening = false
+            }
         }
     }
 
-    func select(port: SGPort?) {
-        self.port = port
-        if let port {
-            currentPortTask = Task {
-                await withTaskGroup(of: Void.self) { group in
-                    group.addTask { [weak self] in
-                        for await portState in port.portStateStream {
-                            guard let self else { return }
-                            await MainActor.run {
-                                self.stateText = "Port: \(port.name) - \(String(describing: portState))"
-                            }
-                        }
-                    }
-                    group.addTask { [weak self] in
-                        for await result in port.textStream {
-                            switch result {
-                            case let .success(text):
-                                guard let self else { return }
-                                await MainActor.run {
-                                    self.receivedText += text
-                                }
-                            case let .failure(error):
-                                logput(error.localizedDescription)
-                            }
-                        }
-                    }
-                }
+    func observePortState() async {
+        guard let port else { return }
+        for await portState in port.portStateStream {
+            stateText = "Port: \(port.name) - \(String(describing: portState))"
+        }
+    }
+
+    func observeReceivedText() async {
+        guard let port else { return }
+        for await result in port.textStream {
+            switch result {
+            case let .success(text):
+                receivedText += text
+            case let .failure(error):
+                logput(error.localizedDescription)
             }
-        } else {
-            currentPortTask?.cancel()
         }
     }
 

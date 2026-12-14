@@ -15,15 +15,10 @@ struct ContentView: View {
     var body: some View {
         VStack(alignment: .leading) {
             HStack {
-                Picker(selection: Binding<SGPort?>(
-                    get: { viewModel.port },
-                    set: { viewModel.select(port: $0) }
-                )) {
-                    Text("Select port")
-                        .tag(SGPort?.none)
+                Picker(selection: $viewModel.port) {
+                    Text("Select port").tag(SGPort?.none)
                     ForEach(viewModel.portList) { port in
-                        Text(port.name)
-                            .tag(SGPort?.some(port))
+                        Text(port.name).tag(SGPort?.some(port))
                     }
                 } label: {
                     Text("Available ports:")
@@ -71,7 +66,7 @@ struct ContentView: View {
                         .id("bottomSpacer")
                 }
                 .border(Color.gray)
-                .onChange(of: viewModel.receivedText) { _ in
+                .onChange(of: viewModel.receivedText) { _, _ in
                     withAnimation {
                         proxy.scrollTo("bottomSpacer")
                     }
@@ -80,8 +75,14 @@ struct ContentView: View {
         }
         .frame(minWidth: 400, minHeight: 400)
         .padding()
-        .onAppear {
-            viewModel.onAppear()
+        .task {
+            await viewModel.observeAvailablePorts()
+        }
+        .task(id: viewModel.port) {
+            await viewModel.observePortState()
+        }
+        .task(id: viewModel.port) {
+            await viewModel.observeReceivedText()
         }
         .onDisappear {
             viewModel.onDisappear()
