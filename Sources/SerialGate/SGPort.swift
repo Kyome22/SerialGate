@@ -13,6 +13,8 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     private let portStateSubject = PassthroughSubject<SGPortState, Never>()
     private let dataSubject = PassthroughSubject<Result<Data, SGError>, Never>()
     private let textSubject = PassthroughSubject<Result<String, SGError>, Never>()
+    // Reads run on this serial queue so close() can wait for a read in progress to finish.
+    private let readQueue = DispatchQueue(label: "SerialGate.SGPort.read")
 
     public var id: String { name }
     public var name: String { protectedName.withLock(\.self) }
@@ -59,7 +61,9 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     }
 
     deinit {
-        try? close()
+        // A read in progress holds a strong reference to self, so none can be running here.
+        // Don't wait for the read queue: the last reference may be released on it.
+        try? close(waitForReader: false)
     }
 
     // MARK: Public Function
@@ -68,15 +72,24 @@ public final class SGPort: Hashable, Identifiable, Sendable {
         guard protectedPortState.withLock({ $0 == .closed }) else {
             throw SGError.failedToOpenPort(name)
         }
+        // The descriptor stays non-blocking. With O_NONBLOCK cleared, read() (VMIN=1) blocks
+        // until data arrives, so an idle device left a read stuck forever and could hang close().
         let fd = Darwin.open(name.cString(using: .ascii)!, O_RDWR | O_NOCTTY | O_NONBLOCK)
-        guard fd != -1, fcntl(fd, F_SETFL, .zero) != -1 else {
+        guard fd != -1 else {
             throw SGError.failedToOpenPort(name)
         }
 
         // ★★★ Start Communication ★★★ //
         protectedFileDescriptor.withLock { [fd] in $0 = fd }
-        try setOptions()
-        let readTimer = DispatchSource.makeTimerSource(queue: DispatchQueue.global())
+        do {
+            try setOptions()
+        } catch {
+            // Don't leak the descriptor when the port can't be configured.
+            Darwin.close(fd)
+            protectedFileDescriptor.withLock { $0 = -1 }
+            throw error
+        }
+        let readTimer = DispatchSource.makeTimerSource(queue: readQueue)
         readTimer.schedule(
             deadline: DispatchTime.now(),
             repeating: DispatchTimeInterval.nanoseconds(Int(10 * NSEC_PER_MSEC)),
@@ -92,14 +105,15 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     }
 
     public func close() throws {
+        try close(waitForReader: true)
+    }
+
+    private func close(waitForReader: Bool) throws {
         let name = protectedName.withLock(\.self)
         guard protectedPortState.withLock({ [.open, .sleeping].contains($0) }) else {
             throw SGError.portIsNotOpen(name)
         }
-        protectedReadTimer.withLockUnchecked {
-            $0?.cancel()
-            $0 = nil
-        }
+        stopReading(waitForReader: waitForReader)
         let fileDescriptor = protectedFileDescriptor.withLock(\.self)
         var options = termios()
         guard tcdrain(fileDescriptor) != -1,
@@ -118,10 +132,21 @@ public final class SGPort: Hashable, Identifiable, Sendable {
             throw SGError.portIsNotOpen(name)
         }
         let fileDescriptor = protectedFileDescriptor.withLock(\.self)
+        // The descriptor is non-blocking, so write() may accept only part of the data, or fail
+        // with EAGAIN while the output buffer is full. Keep writing until everything is sent.
         try data.withUnsafeBytes { bufferPointer in
-            guard let pointer = bufferPointer.baseAddress,
-                  Darwin.write(fileDescriptor, pointer, data.count) != -1 else {
-                throw SGError.failedToWriteData(name)
+            guard var pointer = bufferPointer.baseAddress else { return }
+            var remaining = bufferPointer.count
+            while remaining > 0 {
+                let written = Darwin.write(fileDescriptor, pointer, remaining)
+                if written > 0 {
+                    pointer += written
+                    remaining -= written
+                } else if written == -1, errno == EAGAIN || errno == EINTR {
+                    usleep(1_000)
+                } else {
+                    throw SGError.failedToWriteData(name)
+                }
             }
         }
     }
@@ -226,10 +251,7 @@ public final class SGPort: Hashable, Identifiable, Sendable {
 
     // MARK: Internal Function
     func removed() {
-        protectedReadTimer.withLockUnchecked {
-            $0?.cancel()
-            $0 = nil
-        }
+        stopReading(waitForReader: true)
         let fileDescriptor = protectedFileDescriptor.withLock(\.self)
         var options = termios()
         if tcdrain(fileDescriptor) != -1,
@@ -253,6 +275,22 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     }
 
     // MARK: Private Function
+
+    /// Stops the read timer and, if asked, waits for a read already running on `readQueue`
+    /// to finish, so the descriptor is never closed while a read is using it.
+    private func stopReading(waitForReader: Bool) {
+        let isSleeping = protectedPortState.withLock { $0 == .sleeping }
+        protectedReadTimer.withLockUnchecked {
+            // A suspended dispatch source must be resumed before it is released, or it crashes.
+            if isSleeping { $0?.resume() }
+            $0?.cancel()
+            $0 = nil
+        }
+        if waitForReader {
+            readQueue.sync {}
+        }
+    }
+
     private func read(bufferSize: Int = 1024, encoding: String.Encoding = .ascii) {
         let name = protectedName.withLock(\.self)
         guard protectedPortState.withLock({ $0 == .open }) else {
