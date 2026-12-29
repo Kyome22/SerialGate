@@ -45,6 +45,15 @@ try? port.set(baudRate: B9600)
 try? port.open()
 ```
 
+- Control the RTS and DTR lines
+
+  Lines you don't set are left as the system sets them. If you set them before `open()`, they are applied when the port opens. The system may still assert them briefly while opening.
+
+```swift
+try? port.set(rts: false)
+try? port.set(dtr: false)
+```
+
 - Close a serial port
 
 ```swift

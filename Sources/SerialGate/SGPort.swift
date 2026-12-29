@@ -10,8 +10,6 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     private let protectedBaudRate = OSAllocatedUnfairLock<Int32>(initialState: B9600)
     private let protectedParity = OSAllocatedUnfairLock<SGParity>(initialState: .none)
     private let protectedStopBits = OSAllocatedUnfairLock<UInt32>(initialState: 1)
-    // Requested states of the RTS and DTR modem control lines.
-    // nil = leave the line as the system sets it on open (macOS asserts both).
     private let protectedRTS = OSAllocatedUnfairLock<Bool?>(initialState: nil)
     private let protectedDTR = OSAllocatedUnfairLock<Bool?>(initialState: nil)
     private let portStateSubject = PassthroughSubject<SGPortState, Never>()
@@ -25,11 +23,7 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     public var baudRate: Int32 { protectedBaudRate.withLock(\.self) }
     public var parity: SGParity { protectedParity.withLock(\.self) }
     public var stopBits: UInt32 { protectedStopBits.withLock(\.self) }
-    /// Requested RTS state: true = asserted, false = cleared,
-    /// nil = not set by this port (left as the system set it on open).
     public var rts: Bool? { protectedRTS.withLock(\.self) }
-    /// Requested DTR state: true = asserted, false = cleared,
-    /// nil = not set by this port (left as the system set it on open).
     public var dtr: Bool? { protectedDTR.withLock(\.self) }
 
     public var portStateStream: AsyncStream<SGPortState> {
@@ -92,8 +86,6 @@ public final class SGPort: Hashable, Identifiable, Sendable {
                 throw SGError.failedToOpenPort(name)
             }
             try setOptions()
-            // Set RTS/DTR as requested, right after configuring the port.
-            // open() above may already have asserted them briefly; that can't be avoided.
             try applyModemControlLines()
         } catch {
             Darwin.close(fd)
@@ -249,57 +241,39 @@ public final class SGPort: Hashable, Identifiable, Sendable {
         }
     }
 
-    // MARK: Modem control lines
-
-    /// Sets the RTS (Request To Send) line. May be called before `open()` (applied when the port
-    /// opens) or while the port is open (applied at once). Many devices, such as radios, key a
-    /// transmitter from RTS, so software talking to them often needs to clear it.
-    public func set(rts: Bool) throws {
-        let previous = protectedRTS.withLock(\.self)
-        protectedRTS.withLock { $0 = rts }
-        do {
-            try applyModemControlLines()
-        } catch {
-            protectedRTS.withLock { $0 = previous }
-            throw error
-        }
-    }
-
-    /// Sets the DTR (Data Terminal Ready) line. May be called before `open()` (applied when the
-    /// port opens) or while the port is open (applied at once). Many devices, such as radios, key
-    /// a transmitter from DTR, so software talking to them often needs to clear it.
-    public func set(dtr: Bool) throws {
-        let previous = protectedDTR.withLock(\.self)
-        protectedDTR.withLock { $0 = dtr }
-        do {
-            try applyModemControlLines()
-        } catch {
-            protectedDTR.withLock { $0 = previous }
-            throw error
-        }
-    }
-
-    // TIOCMBIS / TIOCMBIC from <sys/ttycom.h> are function-like macros (_IOW('t', 108/107, int)),
-    // which Swift doesn't import, so their values are spelled out here.
-    private static let ioctlSetModemBits: UInt = 0x8004_746C   // TIOCMBIS
-    private static let ioctlClearModemBits: UInt = 0x8004_746B // TIOCMBIC
-
-    /// Applies the requested RTS/DTR states. Does nothing if the port isn't open.
+    // MARK: Modem Control Lines
     private func applyModemControlLines() throws {
         let name = protectedName.withLock(\.self)
         let fileDescriptor = protectedFileDescriptor.withLock(\.self)
         guard fileDescriptor != -1 else { return }
-        let lines: [(state: Bool?, bit: Int32)] = [
-            (protectedRTS.withLock(\.self), TIOCM_RTS),
-            (protectedDTR.withLock(\.self), TIOCM_DTR),
-        ]
-        for line in lines {
-            guard let state = line.state else { continue }
-            var bit = line.bit
-            let request = state ? Self.ioctlSetModemBits : Self.ioctlClearModemBits
-            guard ioctl(fileDescriptor, request, &bit) != -1 else {
+        for (line, isAsserted) in [(TIOCM_RTS, rts), (TIOCM_DTR, dtr)] {
+            guard let isAsserted else { continue }
+            var lineBits = line
+            guard ioctl(fileDescriptor, isAsserted ? TIOCMBIS : TIOCMBIC, &lineBits) != -1 else {
                 throw SGError.failedToSetModemControlLines(name)
             }
+        }
+    }
+
+    public func set(rts: Bool) throws {
+        let previousRTS = protectedRTS.withLock(\.self)
+        protectedRTS.withLock { $0 = rts }
+        do {
+            try applyModemControlLines()
+        } catch {
+            protectedRTS.withLock { $0 = previousRTS }
+            throw error
+        }
+    }
+
+    public func set(dtr: Bool) throws {
+        let previousDTR = protectedDTR.withLock(\.self)
+        protectedDTR.withLock { $0 = dtr }
+        do {
+            try applyModemControlLines()
+        } catch {
+            protectedDTR.withLock { $0 = previousDTR }
+            throw error
         }
     }
 
