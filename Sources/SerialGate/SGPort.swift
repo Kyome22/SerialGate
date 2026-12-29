@@ -270,8 +270,12 @@ public final class SGPort: Hashable, Identifiable, Sendable {
             $0 = nil
         }
         if waitForReader {
-            readQueue.sync {}
+            waitForReadInProgress()
         }
+    }
+
+    private func waitForReadInProgress() {
+        readQueue.sync {}
     }
 
     private func read(bufferSize: Int = 1024, encoding: String.Encoding = .ascii) {
