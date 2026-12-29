@@ -3,7 +3,7 @@ import Foundation
 import os
 
 public final class SGPort: Hashable, Identifiable, Sendable {
-    private let protectedFileDescriptor = OSAllocatedUnfairLock<Int32>(initialState: .zero)
+    private let protectedFileDescriptor = OSAllocatedUnfairLock<Int32>(initialState: -1)
     private let protectedReadTimer = OSAllocatedUnfairLock<(any DispatchSourceTimer)?>(uncheckedState: nil)
     private let protectedName: OSAllocatedUnfairLock<String>
     private let protectedPortState = OSAllocatedUnfairLock<SGPortState>(initialState: .closed)
@@ -150,7 +150,7 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     private func setOptions() throws {
         let name = protectedName.withLock(\.self)
         let fileDescriptor = protectedFileDescriptor.withLock(\.self)
-        guard fileDescriptor > 0 else { return }
+        guard fileDescriptor != -1 else { return }
         var options = termios()
         guard tcgetattr(fileDescriptor, &options) != -1 else {
             throw SGError.failedToSetOptions(name)
@@ -240,7 +240,7 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     func removed() {
         stopReading(waitForReader: true)
         let fileDescriptor = protectedFileDescriptor.withLock(\.self)
-        if fileDescriptor > 0 {
+        if fileDescriptor != -1 {
             Darwin.close(fileDescriptor)
             protectedFileDescriptor.withLock { $0 = -1 }
         }
@@ -249,25 +249,30 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     }
 
     func fallSleep() {
-        guard protectedPortState.withLock({ $0 == .open }) else { return }
-        protectedReadTimer.withLockUnchecked { $0?.suspend() }
-        protectedPortState.withLock { $0 = .sleeping }
+        protectedPortState.withLock { portState in
+            guard portState == .open else { return }
+            protectedReadTimer.withLockUnchecked { $0?.suspend() }
+            portState = .sleeping
+        }
     }
 
     func wakeUp() {
-        guard protectedPortState.withLock({ $0 == .sleeping }) else { return }
-        protectedReadTimer.withLockUnchecked { $0?.resume() }
-        protectedPortState.withLock { $0 = .open }
+        protectedPortState.withLock { portState in
+            guard portState == .sleeping else { return }
+            protectedReadTimer.withLockUnchecked { $0?.resume() }
+            portState = .open
+        }
     }
 
     // MARK: Private Function
     private func stopReading(waitForReader: Bool) {
-        let isSleeping = protectedPortState.withLock { $0 == .sleeping }
-        protectedReadTimer.withLockUnchecked {
-            // Releasing a suspended dispatch source crashes.
-            if isSleeping { $0?.resume() }
-            $0?.cancel()
-            $0 = nil
+        protectedPortState.withLock { portState in
+            protectedReadTimer.withLockUnchecked {
+                // Releasing a suspended dispatch source crashes.
+                if portState == .sleeping { $0?.resume() }
+                $0?.cancel()
+                $0 = nil
+            }
         }
         if waitForReader {
             waitForReadInProgress()
