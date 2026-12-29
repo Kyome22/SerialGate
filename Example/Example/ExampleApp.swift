@@ -1,14 +1,15 @@
-//
-//  SerialGateDemoApp.swift
-//  SerialGateDemo
-//
-//  Created by Takuto Nakamura on 2024/02/29.
-//
+/*
+ SerialGateDemoApp.swift
+ SerialGateDemo
+
+ Created by Takuto Nakamura on 2024/02/29.
+
+ */
 
 import SwiftUI
 
 @main
-struct SerialGateDemoApp: App {
+struct ExampleApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
 
     var body: some Scene {

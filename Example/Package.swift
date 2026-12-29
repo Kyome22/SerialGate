@@ -1,8 +1,10 @@
-// swift-tools-version:5.5
+// swift-tools-version: 6.0
+
 import PackageDescription
 
 let package = Package(
-    name: "",
+    name: "DummyPackage",
+    platforms: [],
     products: [],
     targets: []
 )
