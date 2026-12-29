@@ -3,7 +3,7 @@ import Foundation
 import os
 
 public final class SGPort: Hashable, Identifiable, Sendable {
-    private let protectedFileDescriptor = OSAllocatedUnfairLock<Int32>(initialState: .zero)
+    private let protectedFileDescriptor = OSAllocatedUnfairLock<Int32>(initialState: -1)
     private let protectedReadTimer = OSAllocatedUnfairLock<(any DispatchSourceTimer)?>(uncheckedState: nil)
     private let protectedName: OSAllocatedUnfairLock<String>
     private let protectedPortState = OSAllocatedUnfairLock<SGPortState>(initialState: .closed)
@@ -13,6 +13,7 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     private let portStateSubject = PassthroughSubject<SGPortState, Never>()
     private let dataSubject = PassthroughSubject<Result<Data, SGError>, Never>()
     private let textSubject = PassthroughSubject<Result<String, SGError>, Never>()
+    private let readQueue = DispatchQueue(label: "SerialGate.SGPort.read")
 
     public var id: String { name }
     public var name: String { protectedName.withLock(\.self) }
@@ -59,7 +60,8 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     }
 
     deinit {
-        try? close()
+        // Waiting here would deadlock when the last reference is released on readQueue.
+        try? close(waitForReader: false)
     }
 
     // MARK: Public Function
@@ -69,14 +71,23 @@ public final class SGPort: Hashable, Identifiable, Sendable {
             throw SGError.failedToOpenPort(name)
         }
         let fd = Darwin.open(name.cString(using: .ascii)!, O_RDWR | O_NOCTTY | O_NONBLOCK)
-        guard fd != -1, fcntl(fd, F_SETFL, .zero) != -1 else {
+        guard fd != -1 else {
             throw SGError.failedToOpenPort(name)
         }
 
         // ★★★ Start Communication ★★★ //
         protectedFileDescriptor.withLock { [fd] in $0 = fd }
-        try setOptions()
-        let readTimer = DispatchSource.makeTimerSource(queue: DispatchQueue.global())
+        do {
+            guard fcntl(fd, F_SETFL, .zero) != -1 else {
+                throw SGError.failedToOpenPort(name)
+            }
+            try setOptions()
+        } catch {
+            Darwin.close(fd)
+            protectedFileDescriptor.withLock { $0 = -1 }
+            throw error
+        }
+        let readTimer = DispatchSource.makeTimerSource(queue: readQueue)
         readTimer.schedule(
             deadline: DispatchTime.now(),
             repeating: DispatchTimeInterval.nanoseconds(Int(10 * NSEC_PER_MSEC)),
@@ -92,14 +103,15 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     }
 
     public func close() throws {
+        try close(waitForReader: true)
+    }
+
+    private func close(waitForReader: Bool) throws {
         let name = protectedName.withLock(\.self)
         guard protectedPortState.withLock({ [.open, .sleeping].contains($0) }) else {
             throw SGError.portIsNotOpen(name)
         }
-        protectedReadTimer.withLockUnchecked {
-            $0?.cancel()
-            $0 = nil
-        }
+        stopReading(waitForReader: waitForReader)
         let fileDescriptor = protectedFileDescriptor.withLock(\.self)
         var options = termios()
         guard tcdrain(fileDescriptor) != -1,
@@ -138,14 +150,14 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     private func setOptions() throws {
         let name = protectedName.withLock(\.self)
         let fileDescriptor = protectedFileDescriptor.withLock(\.self)
-        guard fileDescriptor > 0 else { return }
+        guard fileDescriptor != -1 else { return }
         var options = termios()
         guard tcgetattr(fileDescriptor, &options) != -1 else {
             throw SGError.failedToSetOptions(name)
         }
         cfmakeraw(&options)
-        options.updateC_CC(VMIN, v: 1)
-        options.updateC_CC(VTIME, v: 2)
+        options.updateC_CC(VMIN, v: 0)
+        options.updateC_CC(VTIME, v: 0)
 
         // DataBits
         options.c_cflag &= ~UInt(CSIZE)
@@ -226,33 +238,51 @@ public final class SGPort: Hashable, Identifiable, Sendable {
 
     // MARK: Internal Function
     func removed() {
-        protectedReadTimer.withLockUnchecked {
-            $0?.cancel()
-            $0 = nil
-        }
+        stopReading(waitForReader: true)
         let fileDescriptor = protectedFileDescriptor.withLock(\.self)
-        var options = termios()
-        if tcdrain(fileDescriptor) != -1,
-           tcsetattr(fileDescriptor, TCSADRAIN, &options) != -1 {
+        if fileDescriptor != -1 {
             Darwin.close(fileDescriptor)
+            protectedFileDescriptor.withLock { $0 = -1 }
         }
         protectedPortState.withLock { $0 = .removed }
         portStateSubject.send(.removed)
     }
 
     func fallSleep() {
-        guard protectedPortState.withLock({ $0 == .open }) else { return }
-        protectedReadTimer.withLockUnchecked { $0?.suspend() }
-        protectedPortState.withLock { $0 = .sleeping }
+        protectedPortState.withLock { portState in
+            guard portState == .open else { return }
+            protectedReadTimer.withLockUnchecked { $0?.suspend() }
+            portState = .sleeping
+        }
     }
 
     func wakeUp() {
-        guard protectedPortState.withLock({ $0 == .sleeping }) else { return }
-        protectedReadTimer.withLockUnchecked { $0?.resume() }
-        protectedPortState.withLock { $0 = .open }
+        protectedPortState.withLock { portState in
+            guard portState == .sleeping else { return }
+            protectedReadTimer.withLockUnchecked { $0?.resume() }
+            portState = .open
+        }
     }
 
     // MARK: Private Function
+    private func stopReading(waitForReader: Bool) {
+        protectedPortState.withLock { portState in
+            protectedReadTimer.withLockUnchecked {
+                // Releasing a suspended dispatch source crashes.
+                if portState == .sleeping { $0?.resume() }
+                $0?.cancel()
+                $0 = nil
+            }
+        }
+        if waitForReader {
+            waitForReadInProgress()
+        }
+    }
+
+    private func waitForReadInProgress() {
+        readQueue.sync {}
+    }
+
     private func read(bufferSize: Int = 1024, encoding: String.Encoding = .ascii) {
         let name = protectedName.withLock(\.self)
         guard protectedPortState.withLock({ $0 == .open }) else {
