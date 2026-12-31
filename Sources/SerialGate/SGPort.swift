@@ -243,37 +243,37 @@ public final class SGPort: Hashable, Identifiable, Sendable {
 
     // MARK: Modem Control Lines
     private func applyModemControlLines() throws {
+        try protectedRTS.withLock { rts in
+            guard let rts else { return }
+            try applyModemControlLine(TIOCM_RTS, isAsserted: rts)
+        }
+        try protectedDTR.withLock { dtr in
+            guard let dtr else { return }
+            try applyModemControlLine(TIOCM_DTR, isAsserted: dtr)
+        }
+    }
+
+    private func applyModemControlLine(_ line: Int32, isAsserted: Bool) throws {
         let name = protectedName.withLock(\.self)
         let fileDescriptor = protectedFileDescriptor.withLock(\.self)
         guard fileDescriptor != -1 else { return }
-        for (line, isAsserted) in [(TIOCM_RTS, rts), (TIOCM_DTR, dtr)] {
-            guard let isAsserted else { continue }
-            var lineBits = line
-            guard ioctl(fileDescriptor, isAsserted ? TIOCMBIS : TIOCMBIC, &lineBits) != -1 else {
-                throw SGError.failedToSetModemControlLines(name)
-            }
+        var lineBits = line
+        guard ioctl(fileDescriptor, isAsserted ? TIOCMBIS : TIOCMBIC, &lineBits) != -1 else {
+            throw SGError.failedToSetModemControlLines(name)
         }
     }
 
     public func set(rts: Bool) throws {
-        let previousRTS = protectedRTS.withLock(\.self)
-        protectedRTS.withLock { $0 = rts }
-        do {
-            try applyModemControlLines()
-        } catch {
-            protectedRTS.withLock { $0 = previousRTS }
-            throw error
+        try protectedRTS.withLock { currentRTS in
+            try applyModemControlLine(TIOCM_RTS, isAsserted: rts)
+            currentRTS = rts
         }
     }
 
     public func set(dtr: Bool) throws {
-        let previousDTR = protectedDTR.withLock(\.self)
-        protectedDTR.withLock { $0 = dtr }
-        do {
-            try applyModemControlLines()
-        } catch {
-            protectedDTR.withLock { $0 = previousDTR }
-            throw error
+        try protectedDTR.withLock { currentDTR in
+            try applyModemControlLine(TIOCM_DTR, isAsserted: dtr)
+            currentDTR = dtr
         }
     }
 
