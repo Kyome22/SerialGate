@@ -10,6 +10,8 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     private let protectedBaudRate = OSAllocatedUnfairLock<Int32>(initialState: B9600)
     private let protectedParity = OSAllocatedUnfairLock<SGParity>(initialState: .none)
     private let protectedStopBits = OSAllocatedUnfairLock<UInt32>(initialState: 1)
+    private let protectedRTS = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+    private let protectedDTR = OSAllocatedUnfairLock<Bool?>(initialState: nil)
     private let portStateSubject = PassthroughSubject<SGPortState, Never>()
     private let dataSubject = PassthroughSubject<Result<Data, SGError>, Never>()
     private let textSubject = PassthroughSubject<Result<String, SGError>, Never>()
@@ -21,6 +23,8 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     public var baudRate: Int32 { protectedBaudRate.withLock(\.self) }
     public var parity: SGParity { protectedParity.withLock(\.self) }
     public var stopBits: UInt32 { protectedStopBits.withLock(\.self) }
+    public var rts: Bool? { protectedRTS.withLock(\.self) }
+    public var dtr: Bool? { protectedDTR.withLock(\.self) }
 
     public var portStateStream: AsyncStream<SGPortState> {
         AsyncStream { continuation in
@@ -82,6 +86,7 @@ public final class SGPort: Hashable, Identifiable, Sendable {
                 throw SGError.failedToOpenPort(name)
             }
             try setOptions()
+            try applyModemControlLines()
         } catch {
             Darwin.close(fd)
             protectedFileDescriptor.withLock { $0 = -1 }
@@ -233,6 +238,42 @@ public final class SGPort: Hashable, Identifiable, Sendable {
         } catch {
             protectedStopBits.withLock { $0 = previousStopBits }
             throw error
+        }
+    }
+
+    // MARK: Modem Control Lines
+    private func applyModemControlLines() throws {
+        try protectedRTS.withLock { rts in
+            guard let rts else { return }
+            try applyModemControlLine(TIOCM_RTS, isAsserted: rts)
+        }
+        try protectedDTR.withLock { dtr in
+            guard let dtr else { return }
+            try applyModemControlLine(TIOCM_DTR, isAsserted: dtr)
+        }
+    }
+
+    private func applyModemControlLine(_ line: Int32, isAsserted: Bool) throws {
+        let name = protectedName.withLock(\.self)
+        let fileDescriptor = protectedFileDescriptor.withLock(\.self)
+        guard fileDescriptor != -1 else { return }
+        var lineBits = line
+        guard ioctl(fileDescriptor, isAsserted ? TIOCMBIS : TIOCMBIC, &lineBits) != -1 else {
+            throw SGError.failedToSetModemControlLines(name)
+        }
+    }
+
+    public func set(rts: Bool) throws {
+        try protectedRTS.withLock { currentRTS in
+            try applyModemControlLine(TIOCM_RTS, isAsserted: rts)
+            currentRTS = rts
+        }
+    }
+
+    public func set(dtr: Bool) throws {
+        try protectedDTR.withLock { currentDTR in
+            try applyModemControlLine(TIOCM_DTR, isAsserted: dtr)
+            currentDTR = dtr
         }
     }
 
