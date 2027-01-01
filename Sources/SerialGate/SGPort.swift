@@ -119,14 +119,16 @@ public final class SGPort: Hashable, Identifiable, Sendable {
         stopReading(waitForReader: waitForReader)
         let fileDescriptor = protectedFileDescriptor.withLock(\.self)
         var options = termios()
-        guard tcdrain(fileDescriptor) != -1,
-              tcsetattr(fileDescriptor, TCSADRAIN, &options) != -1 else {
+        let isReset = tcdrain(fileDescriptor) != -1 && tcsetattr(fileDescriptor, TCSADRAIN, &options) != -1
+        let isClosed = closeFileDescriptor()
+        protectedPortState.withLock { portState in
+            guard portState != .removed else { return }
+            portState = .closed
+            portStateSubject.send(.closed)
+        }
+        guard isReset, isClosed else {
             throw SGError.failedToClosePort(name)
         }
-        Darwin.close(fileDescriptor)
-        protectedFileDescriptor.withLock { $0 = -1 }
-        protectedPortState.withLock { $0 = .closed }
-        portStateSubject.send(.closed)
     }
 
     public func send(data: Data) throws {
@@ -280,13 +282,11 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     // MARK: Internal Function
     func removed() {
         stopReading(waitForReader: true)
-        let fileDescriptor = protectedFileDescriptor.withLock(\.self)
-        if fileDescriptor != -1 {
-            Darwin.close(fileDescriptor)
-            protectedFileDescriptor.withLock { $0 = -1 }
+        closeFileDescriptor()
+        protectedPortState.withLock { portState in
+            portState = .removed
+            portStateSubject.send(.removed)
         }
-        protectedPortState.withLock { $0 = .removed }
-        portStateSubject.send(.removed)
     }
 
     func fallSleep() {
@@ -306,6 +306,15 @@ public final class SGPort: Hashable, Identifiable, Sendable {
     }
 
     // MARK: Private Function
+    @discardableResult
+    private func closeFileDescriptor() -> Bool {
+        let fileDescriptor = protectedFileDescriptor.withLock { currentFileDescriptor in
+            defer { currentFileDescriptor = -1 }
+            return currentFileDescriptor
+        }
+        return fileDescriptor != -1 && Darwin.close(fileDescriptor) != -1
+    }
+
     private func stopReading(waitForReader: Bool) {
         protectedPortState.withLock { portState in
             protectedReadTimer.withLockUnchecked {

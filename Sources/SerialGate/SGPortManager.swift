@@ -23,17 +23,19 @@ public final class SGPortManager: Sendable {
     }
 
     private init() {
-        registerNotifications()
+        let devicesStream = detector.devicesStream
+        detector.start()
         setAvailablePorts()
+        registerNotifications(devicesStream: devicesStream)
     }
 
     // MARK: Notifications
-    private func registerNotifications() {
-        let task = Task { [weak self, detector] in
+    private func registerNotifications(devicesStream: AsyncStream<Void>) {
+        let task = Task { [weak self] in
             await withTaskGroup(of: Void.self) { group in
                 // MARK: USB Detector
-                group.addTask { [weak self, detector] in
-                    for await _ in detector.devicesStream {
+                group.addTask { [weak self] in
+                    for await _ in devicesStream {
                         self?.updatePorts()
                     }
                 }
@@ -60,7 +62,6 @@ public final class SGPortManager: Sendable {
             }
         }
         protectedTask.withLock { $0 = task }
-        detector.start()
     }
 
     // MARK: Serial Ports
@@ -117,8 +118,9 @@ public final class SGPortManager: Sendable {
         var ports = [String]()
         while case let object = IOIteratorNext(iterator), object != IO_OBJECT_NULL {
             let cfKey: CFString = kIOCalloutDeviceKey as NSString
-            if let cfStr = IORegistryEntryCreateCFProperty(object, cfKey, kCFAllocatorDefault, .zero) {
-                ports.append(cfStr.takeUnretainedValue() as! String)
+            if let property = IORegistryEntryCreateCFProperty(object, cfKey, kCFAllocatorDefault, .zero),
+               let portName = property.takeRetainedValue() as? String {
+                ports.append(portName)
             }
             IOObjectRelease(object)
         }
