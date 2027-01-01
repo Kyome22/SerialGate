@@ -119,14 +119,14 @@ public final class SGPort: Hashable, Identifiable, Sendable {
         stopReading(waitForReader: waitForReader)
         let fileDescriptor = protectedFileDescriptor.withLock(\.self)
         var options = termios()
-        guard tcdrain(fileDescriptor) != -1,
-              tcsetattr(fileDescriptor, TCSADRAIN, &options) != -1 else {
-            throw SGError.failedToClosePort(name)
-        }
+        let isReset = tcdrain(fileDescriptor) != -1 && tcsetattr(fileDescriptor, TCSADRAIN, &options) != -1
         Darwin.close(fileDescriptor)
         protectedFileDescriptor.withLock { $0 = -1 }
         protectedPortState.withLock { $0 = .closed }
         portStateSubject.send(.closed)
+        guard isReset else {
+            throw SGError.failedToClosePort(name)
+        }
     }
 
     public func send(data: Data) throws {
